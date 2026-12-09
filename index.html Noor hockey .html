@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Noor Air Hockey</title>
+<meta name="claude:search" content="Air hockey game for phones and browsers, played top-down on a glowing neon table. Drag your paddle to hit the puck into the goal. Play against the computer at four difficulty levels or share one screen with a friend in two-player mode. Dark navy look with cyan and purple lights. Also called arcade hockey or puck game.">
+<style>
+:root{--bg:#050a1f;--panel:#0a1538;--line:#24408f;--cyan:#19e6ff;--violet:#b24dff;--text:#e9f4ff;--dim:#8fa6d6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#050a1f;--panel:#0a1538;--line:#24408f;--cyan:#19e6ff;--violet:#b24dff;--text:#e9f4ff;--dim:#8fa6d6}}
+:root[data-theme="dark"]{--bg:#050a1f;--panel:#0a1538;--line:#24408f;--cyan:#19e6ff;--violet:#b24dff;--text:#e9f4ff;--dim:#8fa6d6}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:"Avenir Next","Segoe UI",Roboto,system-ui,sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:18px;background:rgba(5,10,31,.92);text-align:center;overflow-y:auto;touch-action:pan-y}
+h1{margin:0;font-size:clamp(30px,9vw,46px);font-weight:800;letter-spacing:.02em;text-shadow:0 0 18px rgba(25,230,255,.7)}
+.sub{margin:0;color:var(--violet);font-size:17px;font-weight:600;letter-spacing:.12em}
+.lbl{margin:8px 0 0;color:var(--dim);font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:inherit;color:var(--text);background:var(--panel);border:2px solid var(--line);border-radius:999px;min-height:46px;padding:8px 20px;font-size:17px;font-weight:600;cursor:pointer}
+button.on{background:var(--cyan);border-color:var(--cyan);color:#04102c}
+button.big{min-width:230px;min-height:54px;font-size:20px}
+button.go{background:linear-gradient(90deg,var(--cyan),var(--violet));border:0;color:#04102c;font-weight:800;margin-top:10px}
+#pb{position:absolute;top:10px;right:10px;display:none;min-height:40px;padding:4px 16px;font-size:15px;z-index:3}
+.note{margin:6px 0 0;color:var(--dim);font-size:13px;max-width:320px}
+.coin{margin:0;color:#ffd84d;font-weight:700}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="pb">Pause</button>
+
+<div class="ov" id="ov">
+  <h1>Noor Air Hockey</h1>
+  <p class="sub">Ultimate Arena</p>
+  <p class="coin" id="coins"></p>
+  <p class="lbl">Play against</p>
+  <div class="chips" data-k="mode"><button data-v="ai" class="on">The computer</button><button data-v="two">A friend</button></div>
+  <div id="dwrap"><p class="lbl">Difficulty</p>
+  <div class="chips" data-k="diff"><button data-v="0">Easy</button><button data-v="1" class="on">Normal</button><button data-v="2">Hard</button><button data-v="3">Expert</button></div></div>
+  <p class="lbl">First to</p>
+  <div class="chips" data-k="goals"><button data-v="5">5 goals</button><button data-v="7" class="on">7 goals</button><button data-v="10">10 goals</button></div>
+  <button class="big go" id="start">Start game</button>
+  <p class="note">Drag your finger to move the paddle. With a friend, each player uses their own half of the screen.</p>
+  <p class="note">Made by Noor Developers in Islamabad, Pakistan. Presented by Malik Arslan ul Haq.</p>
+</div>
+
+<div class="ov" id="ov2" style="display:none"></div>
+
+<script>
+(()=>{
+const W=400,H=700,GW=170,PR=32,UR=17,MAXV=10,PMAX=9;
+const cv=document.getElementById('c'),cx=cv.getContext('2d');
+let sc=1,ox=0,oy=0,dpr=1;
+function resize(){dpr=Math.min(window.devicePixelRatio||1,2);const w=innerWidth,h=innerHeight;cv.width=w*dpr;cv.height=h*dpr;sc=Math.min(w/(W+30),h/(H+30));ox=(w-W*sc)/2;oy=(h-H*sc)/2;}
+addEventListener('resize',resize);resize();
+
+const cfg={mode:'ai',diff:1,goals:7};
+const DIFF=[{react:.35,err:60,ag:.1,coin:20},{react:.2,err:32,ag:.45,coin:30},{react:.1,err:16,ag:.8,coin:45},{react:.04,err:5,ag:1,coin:60}];
+let coins=0;try{coins=+localStorage.getItem('noor_coins')||0}catch(e){}
+const saveCoins=()=>{try{localStorage.setItem('noor_coins',String(coins))}catch(e){}};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+const g={state:'menu',prev:'play',sc:[0,0],serveAt:0,serveTo:0,acc:0,last:performance.now(),think:0};
+const puck={x:W/2,y:H/2,vx:0,vy:0};
+const mk=b=>({x:W/2,y:b?H*.8:H*.2,tx:W/2,ty:b?H*.8:H*.2,vx:0,vy:0,bottom:b});
+const P=[mk(true),mk(false)]; // P[0] bottom player, P[1] top player or computer
+
+// ---- sound (synthesised, original) ----
+let au=null,lastSnd=0;
+function beep(f,d,v,type,delay){try{if(!au)au=new (window.AudioContext||window.webkitAudioContext)();if(au.state==='suspended')au.resume();
+const t=au.currentTime+(delay||0),o=au.createOscillator(),gn=au.createGain();o.type=type||'sine';o.frequency.value=f;
+gn.gain.setValueAtTime(v||.15,t);gn.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(gn);gn.connect(au.destination);o.start(t);o.stop(t+d);}catch(e){}}
+const arp=(a,v)=>a.forEach((f,i)=>beep(f,.25,v||.15,'triangle',i*.12));
+function hit(sp,f){const t=performance.now();if(t-lastSnd<60||sp<1)return;lastSnd=t;beep(f,.07,Math.min(.25,.05+sp*.02),'square');}
+
+// ---- game flow ----
+function serve(to){puck.x=W/2;puck.y=H/2;puck.vx=puck.vy=0;g.serveTo=to;g.serveAt=performance.now()+900;g.state='serve';beep(660,.12,.1,'sine');}
+function launch(){puck.vx=(Math.random()-.5)*2;puck.vy=(g.serveTo===0?1:-1)*3;g.state='play';}
+const own={},held=[null,null];
+function clearTouch(){for(const k in own)delete own[k];held[0]=held[1]=null;}
+function startMatch(){
+  g.sc=[0,0];clearTouch();
+  P[0]=mk(true);P[1]=mk(false);
+  ov.style.display='none';ov2.style.display='none';pb.style.display='block';
+  arp([523,784],.12);serve(Math.random()<.5?0:1);
+}
+function goal(scorer){
+  g.sc[scorer]++;
+  if(g.sc[scorer]>=cfg.goals){finish(scorer);return;}
+  arp([523,659,784,1047],.14);serve(1-scorer);
+}
+function names(){return cfg.mode==='ai'?['You','Computer']:['Player 1','Player 2'];}
+function finish(w){
+  g.state='over';pb.style.display='none';
+  const n=names();let title,extra='';
+  if(cfg.mode==='ai'){
+    if(w===0){title='You win';const c=DIFF[cfg.diff].coin;coins+=c;saveCoins();extra='You earned '+c+' coins. Total: '+coins;arp([523,659,784,1047,1319],.16);}
+    else{title='Computer wins';arp([392,349,311,262],.14);}
+  }else{title=n[w]+' wins';arp([523,659,784,1047,1319],.16);}
+  showOv2(title,g.sc[1]+' : '+g.sc[0]+(extra?'<br>'+extra:''),[['Play again','again'],['Main menu','menu']]);
+}
+function showOv2(title,sub,btns){
+  ov2.innerHTML='<h1>'+title+'</h1><p class="lbl" style="font-size:20px">'+sub+'</p>'+btns.map(b=>'<button class="big" data-act="'+b[1]+'">'+b[0]+'</button>').join('');
+  ov2.style.display='flex';
+}
+function pause(){
+  if(g.state!=='play'&&g.state!=='serve')return;
+  g.prev=g.state;g.state='pause';
+  showOv2('Paused',g.sc[1]+' : '+g.sc[0],[['Resume','resume'],['Restart','again'],['Main menu','menu']]);
+}
+function toMenu(){g.state='menu';ov2.style.display='none';pb.style.display='none';ov.style.display='flex';document.getElementById('coins').textContent='Coins: '+coins;}
+
+// ---- physics (120 Hz fixed step) ----
+function movePad(p){
+  let dx=p.tx-p.x,dy=p.ty-p.y;const d=Math.hypot(dx,dy);
+  if(d>PMAX){dx*=PMAX/d;dy*=PMAX/d;}
+  const ox0=p.x,oy0=p.y;
+  p.x=clamp(p.x+dx,PR,W-PR);
+  p.y=p.bottom?clamp(p.y+dy,H/2+PR,H-PR):clamp(p.y+dy,PR,H/2-PR);
+  p.vx=p.x-ox0;p.vy=p.y-oy0;
+}
+function step(){
+  movePad(P[0]);movePad(P[1]);
+  if(g.state==='serve'){puck.vx=puck.vy=0;return;}
+  puck.x+=puck.vx;puck.y+=puck.vy;puck.vx*=.9996;puck.vy*=.9996;
+  if(puck.x<UR){puck.x=UR;puck.vx=Math.abs(puck.vx)*.95;hit(Math.abs(puck.vx),260);}
+  else if(puck.x>W-UR){puck.x=W-UR;puck.vx=-Math.abs(puck.vx)*.95;hit(Math.abs(puck.vx),260);}
+  const inGap=Math.abs(puck.x-W/2)<GW/2;
+  if(!inGap){
+    if(puck.y<UR){puck.y=UR;puck.vy=Math.abs(puck.vy)*.95;hit(Math.abs(puck.vy),260);}
+    else if(puck.y>H-UR){puck.y=H-UR;puck.vy=-Math.abs(puck.vy)*.95;hit(Math.abs(puck.vy),260);}
+  }else{
+    if(puck.y<-UR-4){goal(0);return;}
+    if(puck.y>H+UR+4){goal(1);return;}
+  }
+  for(const p of P){
+    const dx=puck.x-p.x,dy=puck.y-p.y,m=PR+UR,d2=dx*dx+dy*dy;
+    if(d2<m*m&&d2>0){
+      const d=Math.sqrt(d2),nx=dx/d,ny=dy/d;
+      puck.x=p.x+nx*m;puck.y=p.y+ny*m;
+      let rx=puck.vx-p.vx,ry=puck.vy-p.vy;const dot=rx*nx+ry*ny;
+      if(dot<0){rx-=1.9*dot*nx;ry-=1.9*dot*ny;puck.vx=rx+p.vx;puck.vy=ry+p.vy;hit(-dot,440);}
+    }
+  }
+  const s=Math.hypot(puck.vx,puck.vy);if(s>MAXV){puck.vx*=MAXV/s;puck.vy*=MAXV/s;}
+}
+
+// ---- computer opponent: same paddle speed at every level; only reaction, aim error and aggression change ----
+function refl(x){const r=W-2*UR,per=2*r;x-=UR;x=((x%per)+per)%per;if(x>r)x=per-x;return x+UR;}
+function ai(now){
+  if(now<g.think)return;const D=DIFF[cfg.diff];g.think=now+D.react*1000;const p=P[1];
+  const sp=Math.hypot(puck.vx,puck.vy);
+  if(puck.y<H/2&&sp<2.2+D.ag*1.8){
+    const gx=W/2-puck.x,gy=H-puck.y,gl=Math.hypot(gx,gy)||1,dx=gx/gl,dy=gy/gl;
+    const behind=p.y<puck.y-8&&Math.abs(p.x-puck.x)<22;
+    p.tx=(behind?puck.x+dx*30:puck.x-dx*55)+(Math.random()-.5)*D.err*.5;
+    p.ty=behind?puck.y+dy*30:puck.y-dy*55;
+  }else if(puck.vy<-.15){
+    const defY=H*.14,t=(defY-puck.y)/puck.vy;
+    p.tx=refl(puck.x+puck.vx*t)+(Math.random()-.5)*2*D.err;p.ty=defY;
+  }else{p.tx=W/2+(p.x-W/2)*.5;p.ty=H*.2;}
+}
+
+// ---- touch / mouse: each finger is locked to one paddle ----
+const lp=e=>({x:(e.clientX-ox)/sc,y:(e.clientY-oy)/sc});
+cv.addEventListener('pointerdown',e=>{
+  if(au&&au.state==='suspended')au.resume();
+  if(g.state!=='play'&&g.state!=='serve')return;
+  const q=lp(e),idx=cfg.mode==='two'?(q.y>H/2?0:1):0;
+  if(held[idx]!==null)return;
+  held[idx]=e.pointerId;own[e.pointerId]=idx;
+  try{cv.setPointerCapture(e.pointerId);}catch(x){}
+  P[idx].tx=q.x;P[idx].ty=q.y;e.preventDefault();
+});
+cv.addEventListener('pointermove',e=>{
+  const idx=own[e.pointerId],q=lp(e);
+  if(idx!==undefined){P[idx].tx=q.x;P[idx].ty=q.y;}
+  else if(e.pointerType==='mouse'&&(g.state==='play'||g.state==='serve')){P[0].tx=q.x;P[0].ty=q.y;}
+});
+const up=e=>{const idx=own[e.pointerId];if(idx!==undefined){held[idx]=null;delete own[e.pointerId];}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+
+// ---- drawing ----
+function rr(x,y,w,h,r){cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.closePath();}
+function disc(x,y,r,fill,glow){cx.shadowColor=glow;cx.shadowBlur=22;cx.fillStyle=fill;cx.beginPath();cx.arc(x,y,r,0,Math.PI*2);cx.fill();cx.shadowBlur=0;}
+function pad(p,c1,c2){
+  disc(p.x,p.y,PR,c1,c1);
+  cx.strokeStyle='rgba(4,16,44,.55)';cx.lineWidth=4;cx.beginPath();cx.arc(p.x,p.y,PR*.62,0,Math.PI*2);cx.stroke();
+  cx.fillStyle=c2;cx.beginPath();cx.arc(p.x,p.y,PR*.3,0,Math.PI*2);cx.fill();
+}
+function draw(){
+  cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,innerWidth,innerHeight);
+  cx.translate(ox,oy);cx.scale(sc,sc);
+  cx.fillStyle='#08143a';rr(0,0,W,H,26);cx.fill();
+  const a=W/2-GW/2,b=W/2+GW/2;
+  cx.lineCap='round';cx.lineWidth=5;cx.strokeStyle='#19e6ff';cx.shadowColor='#19e6ff';cx.shadowBlur=16;
+  cx.beginPath();cx.moveTo(a,0);cx.lineTo(26,0);cx.quadraticCurveTo(0,0,0,26);cx.lineTo(0,H-26);cx.quadraticCurveTo(0,H,26,H);cx.lineTo(a,H);
+  cx.moveTo(b,0);cx.lineTo(W-26,0);cx.quadraticCurveTo(W,0,W,26);cx.lineTo(W,H-26);cx.quadraticCurveTo(W,H,W-26,H);cx.lineTo(b,H);cx.stroke();
+  cx.strokeStyle='#b24dff';cx.shadowColor='#b24dff';cx.beginPath();cx.moveTo(a,1);cx.lineTo(b,1);cx.moveTo(a,H-1);cx.lineTo(b,H-1);cx.stroke();
+  cx.shadowBlur=0;cx.strokeStyle='rgba(25,230,255,.32)';cx.lineWidth=3;
+  cx.beginPath();cx.moveTo(10,H/2);cx.lineTo(W-10,H/2);cx.stroke();
+  cx.beginPath();cx.arc(W/2,H/2,62,0,Math.PI*2);cx.stroke();
+  cx.textBaseline='middle';cx.textAlign='left';cx.font='800 66px "Avenir Next","Segoe UI",Roboto,sans-serif';cx.fillStyle='rgba(233,244,255,.16)';
+  cx.fillText(String(g.sc[1]),26,H/2-52);cx.fillText(String(g.sc[0]),26,H/2+52);
+  const n=names();cx.font='600 15px "Avenir Next","Segoe UI",Roboto,sans-serif';cx.textAlign='right';cx.fillStyle='rgba(143,166,214,.9)';
+  cx.fillText(n[1],W-24,H/2-52);cx.fillText(n[0],W-24,H/2+52);
+  if(g.state==='serve'){cx.strokeStyle='rgba(255,255,255,.5)';cx.lineWidth=2;cx.beginPath();cx.arc(W/2,H/2,UR+6+((g.serveAt-performance.now())/900)*14,0,Math.PI*2);cx.stroke();}
+  pad(P[1],'#b24dff','#e6c7ff');pad(P[0],'#19e6ff','#d4f9ff');
+  disc(puck.x,puck.y,UR,'#ffffff','#9fc6ff');
+}
+
+// ---- loop ----
+function frame(now){
+  const dt=Math.min(.05,(now-g.last)/1000||0);g.last=now;
+  if(g.state==='serve'&&now>=g.serveAt)launch();
+  if(g.state==='play'||g.state==='serve'){
+    if(cfg.mode==='ai')ai(now);
+    g.acc+=dt;while(g.acc>=1/120){step();g.acc-=1/120;if(g.state!=='play'&&g.state!=='serve')break;}
+  }
+  draw();requestAnimationFrame(frame);
+}
+
+// ---- menus ----
+const ov=document.getElementById('ov'),ov2=document.getElementById('ov2'),pb=document.getElementById('pb');
+document.getElementById('coins').textContent='Coins: '+coins;
+ov.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='start'){startMatch();return;}
+  const grp=b.parentElement.dataset.k;if(!grp)return;
+  b.parentElement.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  cfg[grp]=grp==='mode'?b.dataset.v:+b.dataset.v;
+  document.getElementById('dwrap').style.display=cfg.mode==='ai'?'':'none';
+  beep(700,.04,.08,'square');
+});
+ov2.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const act=b.dataset.act;
+  if(act==='resume'){ov2.style.display='none';g.state=g.prev;if(g.state==='serve')g.serveAt=performance.now()+500;clearTouch();}
+  else if(act==='again')startMatch();
+  else if(act==='menu')toMenu();
+});
+pb.addEventListener('click',pause);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();});
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
